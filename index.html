@@ -1,0 +1,1415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AITAM Smart Campus System</title>
+    <!-- Tailwind CSS (CDN for easy preview) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Leaflet for Maps (No API key needed!) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; }
+        #map { height: 600px; width: 100%; border-radius: 12px; }
+        .hidden { display: none !important; }
+        
+        /* Custom User Location Marker (Pulse Animation) */
+        .leaflet-div-icon {
+            background: transparent;
+            border: none;
+        }
+        .user-dot {
+            width: 16px;
+            height: 16px;
+            background-color: #3b82f6;
+            border-radius: 50%;
+            border: 2px solid white;
+            box-shadow: 0 0 10px rgba(59, 130, 246, 0.8);
+            position: relative;
+        }
+        .user-dot::after {
+            content: '';
+            position: absolute;
+            top: -10px; left: -10px; right: -10px; bottom: -10px;
+            border-radius: 50%;
+            background-color: rgba(59, 130, 246, 0.4);
+            animation: pulse-anim 1.5s infinite;
+        }
+        @keyframes pulse-anim {
+            0% { transform: scale(0.5); opacity: 1; }
+            100% { transform: scale(3); opacity: 0; }
+        }
+
+        .editor-mode #map {
+            cursor: crosshair !important;
+        }
+        .draw-mode #map {
+            cursor: pointer !important;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800">
+
+    <!-- Landing / Login Page -->
+    <div id="landing-page" class="min-h-screen flex items-center justify-center p-4">
+        <div class="bg-white p-8 rounded-2xl shadow-xl max-w-md w-full border border-gray-100">
+            <div class="text-center mb-6">
+                <div class="bg-blue-600 text-white w-16 h-16 rounded-2xl mx-auto flex items-center justify-center shadow-lg shadow-blue-200 mb-4 cursor-pointer text-2xl font-bold">🏫</div>
+                <h1 class="text-2xl font-bold text-gray-900">AITAM Smart Campus</h1>
+                <p class="text-gray-500 text-sm mt-2">Login to your account</p>
+                <p class="text-xs text-blue-500 mt-1">Default IDs: admin, f1, s1 (Password: 123)</p>
+            </div>
+
+            <div class="space-y-4">
+                <input type="text" id="login-id" placeholder="User ID" class="w-full bg-gray-50 border border-gray-200 px-4 py-3 rounded-xl text-sm outline-none focus:border-blue-500 transition shadow-inner">
+                <input type="password" id="login-pass" placeholder="Password" class="w-full bg-gray-50 border border-gray-200 px-4 py-3 rounded-xl text-sm outline-none focus:border-blue-500 transition shadow-inner">
+                
+                <button onclick="attemptLogin()" class="w-full bg-blue-600 text-white py-3 rounded-xl font-medium hover:bg-blue-700 transition shadow hover:shadow-lg mt-2">
+                    Enter Portal
+                </button>
+                <div class="border-t border-gray-200 pt-3 mt-3">
+                    <button onclick="login('Guest')" class="w-full bg-white text-gray-700 border border-gray-200 py-3 rounded-xl font-medium hover:bg-gray-50 transition shadow hover:shadow-md">
+                        Skip Login - Quick Navigation
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Dashboard Application -->
+    <div id="dashboard" class="hidden min-h-screen">
+        
+        <!-- Header -->
+        <header class="bg-white border-b border-gray-200 sticky top-0 z-[1000] p-4 flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <div class="bg-blue-600 text-white w-10 h-10 rounded-xl flex flex-col items-center justify-center font-bold text-[10px] leading-tight shadow-sm cursor-pointer">
+                    <span>AITAM</span>
+                </div>
+                <h2 class="font-bold text-lg text-gray-800 hidden sm:block">Campus Portal: <span id="user-role-label" class="text-blue-600 uppercase">Student</span></h2>
+            </div>
+            
+            <button onclick="logout()" class="text-red-600 text-sm font-medium border border-red-200 bg-red-50 px-4 py-2 rounded-lg hover:bg-red-100 transition">
+                Logout
+            </button>
+        </header>
+
+        <!-- Main Content Layout -->
+        <main id="main-layout" class="max-w-[1600px] mx-auto p-4 md:p-6 grid grid-cols-1 lg:grid-cols-4 gap-6">
+            
+            <!-- Left Sidebar Navigation / Modules -->
+            <div id="side-panel" class="lg:col-span-1 space-y-4 max-h-[calc(100vh-100px)] overflow-y-auto pr-2 pb-10">
+                
+                <!-- NAVIGATION MODE PANEL (For Students & Faculty) -->
+                <div id="nav-mode-panel" class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 hidden">
+                    <h3 class="font-bold text-gray-800 mb-4 flex items-center gap-2">📍 Navigate Campus</h3>
+                    <div class="space-y-3">
+                        <div>
+                            <label class="text-xs font-semibold text-gray-500 uppercase">Starting From</label>
+                            <select id="start-node" class="w-full mt-1 bg-gray-50 border border-gray-200 px-3 py-2 rounded-lg text-sm outline-none focus:border-blue-500"></select>
+                        </div>
+                        <div>
+                            <label class="text-xs font-semibold text-gray-500 uppercase">Destination</label>
+                            <select id="end-node" class="w-full mt-1 bg-gray-50 border border-gray-200 px-3 py-2 rounded-lg text-sm outline-none focus:border-blue-500"></select>
+                        </div>
+                        <button onclick="calculateRoute()" class="w-full bg-blue-600 text-white py-2 rounded-lg text-sm font-medium hover:bg-blue-700 transition">
+                            🗺️ Show Route
+                        </button>
+
+                        <div class="border-t border-gray-100 my-2 pt-2"></div>
+
+                        <!-- Live Tracking Button -->
+                        <button id="track-btn" onclick="toggleTracking()" class="w-full bg-green-600 text-white py-2 rounded-lg text-sm font-medium hover:bg-green-700 transition flex items-center justify-center gap-2 shadow">
+                            <span>🧭</span> Find & Track My Location
+                        </button>
+                    </div>
+                </div>
+
+                <!-- STUDENT FACULTY STATUS DIRECTORY -->
+                <div id="student-faculty-panel" class="bg-white p-5 rounded-2xl shadow-sm border border-blue-100 hidden">
+                    <h3 class="font-bold text-gray-800 mb-3 flex items-center gap-2">📋 Faculty Directory</h3>
+                    <div id="faculty-status-list" class="space-y-2 max-h-40 overflow-y-auto text-sm pr-1">
+                        <!-- Populated by JS -->
+                    </div>
+                </div>
+
+                <!-- FACULTY TOOLS PANEL -->
+                <div id="faculty-tools-panel" class="bg-white p-5 rounded-2xl shadow-sm border border-orange-200 hidden">
+                    <h3 class="font-bold text-gray-800 mb-4 flex items-center gap-2">👨‍🏫 My Cabin Status</h3>
+                    <p class="text-xs text-gray-500 mb-3">Update your status so students know if you are available for doubts in your cabin.</p>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button onclick="updateStatus('Active', this)" class="status-btn p-2 border border-gray-200 rounded-lg text-xs font-medium text-center focus:outline-none focus:ring-2 focus:ring-green-500 focus:bg-green-50 hover:bg-gray-50">
+                            🟢 Active
+                        </button>
+                        <button onclick="updateStatus('Inactive', this)" class="status-btn p-2 border border-gray-200 rounded-lg text-xs font-medium text-center focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:bg-yellow-50 hover:bg-gray-50">
+                            🟡 Inactive
+                        </button>
+                        <button onclick="updateStatus('Not Available', this)" class="status-btn p-2 border border-gray-200 rounded-lg text-xs font-medium text-center focus:outline-none focus:ring-2 focus:ring-red-500 focus:bg-red-50 hover:bg-gray-50">
+                            🔴 N/A
+                        </button>
+                    </div>
+                </div>
+
+                <!-- ADMIN EDITOR MODE PANEL -->
+                <div id="admin-mode-panel" class="bg-indigo-50 p-4 rounded-2xl shadow-sm border border-indigo-200 hidden">
+                    <h3 class="font-bold text-indigo-900 mb-2 flex items-center gap-2">🛠️ Visual Map Editor</h3>
+                    <p class="text-xs text-indigo-700 mb-4">Click anywhere on the Satellite map to place a building node, then connect them using exact visual paths!</p>
+                    
+                    <div class="space-y-4">
+                        <!-- Node Creation Tool -->
+                        <div class="bg-white p-3 rounded-xl border border-indigo-100 shadow-sm">
+                            <h4 class="text-sm font-bold text-gray-800 mb-2">1. Add Buildings</h4>
+                            <div class="space-y-2">
+                                <input type="text" id="new-node-id" placeholder="ID (e.g. N1, MainGate)" class="w-full text-sm border px-2 py-1.5 rounded-md">
+                                <input type="text" id="new-node-name" placeholder="Name (e.g. Block A)" class="w-full text-sm border px-2 py-1.5 rounded-md">
+                                <button onclick="enableNodePickMode()" id="pick-btn" class="w-full bg-indigo-100 text-indigo-700 py-1.5 rounded-md text-xs font-medium border border-indigo-200 hover:bg-indigo-200">
+                                    🎯 Click Map To Place Node
+                                </button>
+                                <div id="picked-coords" class="text-xs text-gray-500 text-center hidden">...</div>
+                                <button onclick="saveNewNode()" class="w-full bg-indigo-600 text-white py-1.5 rounded-md text-xs font-medium hover:bg-indigo-700 transition">
+                                    💾 Save Node
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Edge / Road Creation Tool -->
+                        <div class="bg-white p-3 rounded-xl border border-indigo-100 shadow-sm relative">
+                            <h4 class="text-sm font-bold text-gray-800 mb-2">2. Connect Roads (Exact Pathing)</h4>
+                            <div class="space-y-2">
+                                <select id="edge-from" class="w-full text-sm border px-2 py-1.5 rounded-md"><option value="">From Node...</option></select>
+                                <select id="edge-to" class="w-full text-sm border px-2 py-1.5 rounded-md"><option value="">To Node...</option></select>
+                                <input type="number" id="edge-weight" placeholder="Distance (Meters)" class="w-full text-sm border px-2 py-1.5 rounded-md">
+                                
+                                <div class="bg-indigo-50 p-2 rounded border border-indigo-100 mt-2 text-center">
+                                    <p class="text-[10px] font-bold text-indigo-800 uppercase mb-1">Draw Exact Road Curve</p>
+                                    <button onclick="startDrawingRoad()" id="draw-road-btn" class="w-full bg-white text-indigo-700 py-1 rounded text-xs font-medium border border-indigo-300 hover:bg-indigo-100 mb-1">
+                                        ✏️ Click Map along the Road
+                                    </button>
+                                    <button onclick="clearRoadDrawing()" class="text-[9px] text-red-500 underline uppercase hidden" id="clear-draw-btn">Discard Draw</button>
+                                </div>
+                                
+                                <button onclick="saveNewRoad()" class="w-full bg-indigo-600 text-white py-1.5 rounded-md text-xs font-medium hover:bg-indigo-700 transition mt-2">
+                                    🔗 Create Road Connection
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Data Export Tool -->
+                         <div class="bg-white p-3 rounded-xl border border-indigo-100 shadow-sm">
+                             <h4 class="text-sm font-bold text-gray-800 mb-2">3. Export Generated Map Data</h4>
+                             <button onclick="exportMapData()" class="w-full bg-gray-800 text-white py-1.5 rounded-md text-xs font-medium hover:bg-gray-900 transition mt-1">
+                                📤 View/Export Exact Code
+                            </button>
+                         </div>
+                         
+                        <!-- User Registration Tool -->
+                        <div class="bg-white p-3 rounded-xl border border-indigo-100 shadow-sm mt-4">
+                            <h4 class="text-sm font-bold text-gray-800 mb-2">4. Register Users</h4>
+                            <div class="space-y-2">
+                                <select id="new-user-role" class="w-full text-sm border px-2 py-1.5 rounded-md">
+                                    <option value="student">Student</option>
+                                    <option value="faculty">Faculty</option>
+                                </select>
+                                <input type="text" id="new-user-id" placeholder="User ID" class="w-full text-sm border px-2 py-1.5 rounded-md">
+                                <input type="text" id="new-user-name" placeholder="Full Name" class="w-full text-sm border px-2 py-1.5 rounded-md">
+                                <input type="password" id="new-user-pass" placeholder="Password" class="w-full text-sm border px-2 py-1.5 rounded-md">
+                                <button onclick="registerUser()" class="w-full bg-indigo-600 text-white py-1.5 rounded-md text-xs font-medium hover:bg-indigo-700 transition">
+                                    👤 Register User
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- Right Main Area (Map) -->
+            <div id="map-container" class="lg:col-span-3 h-full">
+                <div class="bg-white p-2 rounded-2xl shadow-sm border border-gray-100 relative h-[60vh] lg:h-[calc(100vh-120px)] w-full w-full">
+                    <div id="map" class="z-0 h-full w-full rounded-xl"></div>
+                </div>
+            </div>
+        </main>
+
+    </div>
+
+    <!-- Data Export Modal (Hidden) -->
+    <div id="export-modal" class="fixed inset-0 bg-black/50 z-[2000] hidden flex items-center justify-center p-4">
+        <div class="bg-white max-w-3xl w-full p-6 rounded-xl shadow-2xl">
+            <h3 class="font-bold text-lg mb-4">Export Map Javascript Objects</h3>
+            <p class="text-sm text-gray-500 mb-2">Copy this directly into your application! Your drawn path points are saved inside the graph edge definitions.</p>
+            <textarea id="export-textarea" class="w-full h-80 font-mono text-xs p-3 bg-gray-50 border rounded-lg outline-none whitespace-pre" spellcheck="false" readonly></textarea>
+            <div class="mt-4 flex justify-end gap-2">
+                <button onclick="document.getElementById('export-modal').classList.add('hidden')" class="px-4 py-2 bg-gray-200 rounded-lg text-sm font-medium hover:bg-gray-300">Close</button>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- Frontend Logic & Dijkstra Application -->
+    <script>
+        // --- 1. DYNAMIC GRAPH DATA STRUCTURES --- //
+        let nodes = {
+    "blockA": {
+        "name": "admin block",
+        "lat": 18.564459,
+        "lng": 84.195378
+    },
+    "blockB": {
+        "name": "IT",
+        "lat": 18.565527,
+        "lng": 84.194927
+    },
+    "blockC": {
+        "name": "EEE",
+        "lat": 18.56633,
+        "lng": 84.195421
+    },
+    "blockD": {
+        "name": "CSE",
+        "lat": 18.56572,
+        "lng": 84.196376
+    },
+    "maingate": {
+        "name": "maingate",
+        "lat": 18.566289,
+        "lng": 84.196215
+    },
+    "temple": {
+        "name": "temple",
+        "lat": 18.566289,
+        "lng": 84.195839
+    },
+    "workshops": {
+        "name": "laboratories",
+        "lat": 18.565201,
+        "lng": 84.196451
+    },
+    "cafe": {
+        "name": "cafe",
+        "lat": 18.565039,
+        "lng": 84.196322
+    },
+    "block E": {
+        "name": "mech ,civil block",
+        "lat": 18.565201,
+        "lng": 84.196944
+    },
+    "F BLOCK": {
+        "name": "DIPLOMA",
+        "lat": 18.564449,
+        "lng": 84.194595
+    },
+    "GROUND A": {
+        "name": "GROUND A",
+        "lat": 18.565425,
+        "lng": 84.195592
+    },
+    "GROUND B": {
+        "name": "GROUND B",
+        "lat": 18.566106,
+        "lng": 84.197266
+    },
+    "BOYS HOSTEL": {
+        "name": "BOYS HOSTEL",
+        "lat": 18.563601,
+        "lng": 84.196547
+    },
+    "GIRLS HOSTEL": {
+        "name": "GIRLS HOSTEL",
+        "lat": 18.565219,
+        "lng": 84.197593
+    },
+    "CANTEEN": {
+        "name": "CANTEEN",
+        "lat": 18.564113,
+        "lng": 84.196644
+    },
+    "BOOKS STORE": {
+        "name": "BOOKS STORE",
+        "lat": 18.564093,
+        "lng": 84.196376
+    }
+};
+        
+        // Graph edges now store an object with weight and an optional custom path array of [lat, lng]
+        let graph = {
+    "blockA": {
+        "maingate": {
+            "weight": 130,
+            "path": [
+                {
+                    "lat": 18.564516,
+                    "lng": 84.195381
+                },
+                {
+                    "lat": 18.56469,
+                    "lng": 84.195356
+                },
+                {
+                    "lat": 18.564713,
+                    "lng": 84.195539
+                },
+                {
+                    "lat": 18.564733,
+                    "lng": 84.196225
+                },
+                {
+                    "lat": 18.564835,
+                    "lng": 84.196215
+                },
+                {
+                    "lat": 18.566279,
+                    "lng": 84.196225
+                }
+            ]
+        },
+        "blockD": {
+            "weight": 80,
+            "path": [
+                {
+                    "lat": 18.564518,
+                    "lng": 84.195381
+                },
+                {
+                    "lat": 18.564678,
+                    "lng": 84.195354
+                },
+                {
+                    "lat": 18.564764,
+                    "lng": 84.196258
+                },
+                {
+                    "lat": 18.565563,
+                    "lng": 84.196236
+                },
+                {
+                    "lat": 18.5657,
+                    "lng": 84.196365
+                }
+            ]
+        }
+    },
+    "blockB": {
+        "maingate": {
+            "weight": 170,
+            "path": [
+                {
+                    "lat": 18.565585,
+                    "lng": 84.195008
+                },
+                {
+                    "lat": 18.565569,
+                    "lng": 84.195067
+                },
+                {
+                    "lat": 18.566047,
+                    "lng": 84.195083
+                },
+                {
+                    "lat": 18.566073,
+                    "lng": 84.196193
+                },
+                {
+                    "lat": 18.566281,
+                    "lng": 84.196215
+                }
+            ]
+        },
+        "blockD": {
+            "weight": 350,
+            "path": [
+                {
+                    "lat": 18.565573,
+                    "lng": 84.19497
+                },
+                {
+                    "lat": 18.565586,
+                    "lng": 84.195005
+                },
+                {
+                    "lat": 18.565578,
+                    "lng": 84.195067
+                },
+                {
+                    "lat": 18.566056,
+                    "lng": 84.195096
+                },
+                {
+                    "lat": 18.566089,
+                    "lng": 84.196215
+                },
+                {
+                    "lat": 18.565573,
+                    "lng": 84.19625
+                },
+                {
+                    "lat": 18.565631,
+                    "lng": 84.196354
+                },
+                {
+                    "lat": 18.56571,
+                    "lng": 84.196373
+                }
+            ]
+        }
+    },
+    "blockC": {
+        "maingate": {
+            "weight": 100,
+            "path": [
+                {
+                    "lat": 18.566185,
+                    "lng": 84.195405
+                },
+                {
+                    "lat": 18.566047,
+                    "lng": 84.19549
+                },
+                {
+                    "lat": 18.566088,
+                    "lng": 84.196193
+                },
+                {
+                    "lat": 18.566286,
+                    "lng": 84.196209
+                }
+            ]
+        }
+    },
+    "blockD": {
+        "maingate": {
+            "weight": 70,
+            "path": [
+                {
+                    "lat": 18.56561,
+                    "lng": 84.19637
+                },
+                {
+                    "lat": 18.565549,
+                    "lng": 84.196231
+                },
+                {
+                    "lat": 18.566271,
+                    "lng": 84.196215
+                },
+                {
+                    "lat": 18.565554,
+                    "lng": 84.196247
+                }
+            ]
+        },
+        "blockA": {
+            "weight": 80,
+            "path": [
+                {
+                    "lat": 18.5657,
+                    "lng": 84.196365
+                },
+                {
+                    "lat": 18.565563,
+                    "lng": 84.196236
+                },
+                {
+                    "lat": 18.564764,
+                    "lng": 84.196258
+                },
+                {
+                    "lat": 18.564678,
+                    "lng": 84.195354
+                },
+                {
+                    "lat": 18.564518,
+                    "lng": 84.195381
+                }
+            ]
+        },
+        "cafe": {
+            "weight": 70,
+            "path": [
+                {
+                    "lat": 18.565708,
+                    "lng": 84.196362
+                },
+                {
+                    "lat": 18.565621,
+                    "lng": 84.19636
+                },
+                {
+                    "lat": 18.565573,
+                    "lng": 84.196247
+                },
+                {
+                    "lat": 18.565059,
+                    "lng": 84.196236
+                },
+                {
+                    "lat": 18.565044,
+                    "lng": 84.196244
+                },
+                {
+                    "lat": 18.565052,
+                    "lng": 84.196276
+                }
+            ]
+        },
+        "blockB": {
+            "weight": 350,
+            "path": [
+                {
+                    "lat": 18.56571,
+                    "lng": 84.196373
+                },
+                {
+                    "lat": 18.565631,
+                    "lng": 84.196354
+                },
+                {
+                    "lat": 18.565573,
+                    "lng": 84.19625
+                },
+                {
+                    "lat": 18.566089,
+                    "lng": 84.196215
+                },
+                {
+                    "lat": 18.566056,
+                    "lng": 84.195096
+                },
+                {
+                    "lat": 18.565578,
+                    "lng": 84.195067
+                },
+                {
+                    "lat": 18.565586,
+                    "lng": 84.195005
+                },
+                {
+                    "lat": 18.565573,
+                    "lng": 84.19497
+                }
+            ]
+        }
+    },
+    "maingate": {
+        "blockD": {
+            "weight": 70,
+            "path": [
+                {
+                    "lat": 18.565554,
+                    "lng": 84.196247
+                },
+                {
+                    "lat": 18.566271,
+                    "lng": 84.196215
+                },
+                {
+                    "lat": 18.565549,
+                    "lng": 84.196231
+                },
+                {
+                    "lat": 18.56561,
+                    "lng": 84.19637
+                }
+            ]
+        },
+        "BOYS HOSTEL": {
+            "weight": 300,
+            "path": [
+                {
+                    "lat": 18.564725,
+                    "lng": 84.196247
+                },
+                {
+                    "lat": 18.564725,
+                    "lng": 84.196247
+                },
+                {
+                    "lat": 18.566292,
+                    "lng": 84.196215
+                },
+                {
+                    "lat": 18.56441,
+                    "lng": 84.196263
+                },
+                {
+                    "lat": 18.563784,
+                    "lng": 84.196209
+                },
+                {
+                    "lat": 18.563851,
+                    "lng": 84.196542
+                },
+                {
+                    "lat": 18.563661,
+                    "lng": 84.196542
+                }
+            ]
+        },
+        "blockB": {
+            "weight": 170,
+            "path": [
+                {
+                    "lat": 18.566281,
+                    "lng": 84.196215
+                },
+                {
+                    "lat": 18.566073,
+                    "lng": 84.196193
+                },
+                {
+                    "lat": 18.566047,
+                    "lng": 84.195083
+                },
+                {
+                    "lat": 18.565569,
+                    "lng": 84.195067
+                },
+                {
+                    "lat": 18.565585,
+                    "lng": 84.195008
+                }
+            ]
+        },
+        "blockC": {
+            "weight": 100,
+            "path": [
+                {
+                    "lat": 18.566286,
+                    "lng": 84.196209
+                },
+                {
+                    "lat": 18.566088,
+                    "lng": 84.196193
+                },
+                {
+                    "lat": 18.566047,
+                    "lng": 84.19549
+                },
+                {
+                    "lat": 18.566185,
+                    "lng": 84.195405
+                }
+            ]
+        },
+        "block E": {
+            "weight": 150,
+            "path": [
+                {
+                    "lat": 18.565366,
+                    "lng": 84.19622
+                },
+                {
+                    "lat": 18.565351,
+                    "lng": 84.197014
+                },
+                {
+                    "lat": 18.56523,
+                    "lng": 84.196963
+                }
+            ]
+        },
+        "F BLOCK": {
+            "weight": 300,
+            "path": [
+                {
+                    "lat": 18.566266,
+                    "lng": 84.19622
+                },
+                {
+                    "lat": 18.564741,
+                    "lng": 84.196268
+                },
+                {
+                    "lat": 18.564639,
+                    "lng": 84.194691
+                },
+                {
+                    "lat": 18.564643,
+                    "lng": 84.194654
+                },
+                {
+                    "lat": 18.564583,
+                    "lng": 84.194648
+                },
+                {
+                    "lat": 18.56453,
+                    "lng": 84.194643
+                }
+            ]
+        },
+        "blockA": {
+            "weight": 130,
+            "path": [
+                {
+                    "lat": 18.566279,
+                    "lng": 84.196225
+                },
+                {
+                    "lat": 18.564835,
+                    "lng": 84.196215
+                },
+                {
+                    "lat": 18.564733,
+                    "lng": 84.196225
+                },
+                {
+                    "lat": 18.564713,
+                    "lng": 84.195539
+                },
+                {
+                    "lat": 18.56469,
+                    "lng": 84.195356
+                },
+                {
+                    "lat": 18.564516,
+                    "lng": 84.195381
+                }
+            ]
+        }
+    },
+    "temple": {},
+    "workshops": {},
+    "cafe": {
+        "blockD": {
+            "weight": 70,
+            "path": [
+                {
+                    "lat": 18.565052,
+                    "lng": 84.196276
+                },
+                {
+                    "lat": 18.565044,
+                    "lng": 84.196244
+                },
+                {
+                    "lat": 18.565059,
+                    "lng": 84.196236
+                },
+                {
+                    "lat": 18.565573,
+                    "lng": 84.196247
+                },
+                {
+                    "lat": 18.565621,
+                    "lng": 84.19636
+                },
+                {
+                    "lat": 18.565708,
+                    "lng": 84.196362
+                }
+            ]
+        }
+    },
+    "block E": {
+        "maingate": {
+            "weight": 150,
+            "path": [
+                {
+                    "lat": 18.56523,
+                    "lng": 84.196963
+                },
+                {
+                    "lat": 18.565351,
+                    "lng": 84.197014
+                },
+                {
+                    "lat": 18.565366,
+                    "lng": 84.19622
+                }
+            ]
+        }
+    },
+    "F BLOCK": {
+        "maingate": {
+            "weight": 300,
+            "path": [
+                {
+                    "lat": 18.56453,
+                    "lng": 84.194643
+                },
+                {
+                    "lat": 18.564583,
+                    "lng": 84.194648
+                },
+                {
+                    "lat": 18.564643,
+                    "lng": 84.194654
+                },
+                {
+                    "lat": 18.564639,
+                    "lng": 84.194691
+                },
+                {
+                    "lat": 18.564741,
+                    "lng": 84.196268
+                },
+                {
+                    "lat": 18.566266,
+                    "lng": 84.19622
+                }
+            ]
+        }
+    },
+    "GROUND A": {},
+    "GROUND B": {},
+    "BOYS HOSTEL": {
+        "maingate": {
+            "weight": 300,
+            "path": [
+                {
+                    "lat": 18.563661,
+                    "lng": 84.196542
+                },
+                {
+                    "lat": 18.563851,
+                    "lng": 84.196542
+                },
+                {
+                    "lat": 18.563784,
+                    "lng": 84.196209
+                },
+                {
+                    "lat": 18.56441,
+                    "lng": 84.196263
+                },
+                {
+                    "lat": 18.566292,
+                    "lng": 84.196215
+                },
+                {
+                    "lat": 18.564725,
+                    "lng": 84.196247
+                },
+                {
+                    "lat": 18.564725,
+                    "lng": 84.196247
+                }
+            ]
+        }
+    },
+    "GIRLS HOSTEL": {},
+    "CANTEEN": {},
+    "BOOKS STORE": {}
+};
+
+        // --- 2. Custom Dijkstra Routing Algorithm --- //
+        function calculateDijkstraPath(start, end) {
+            let distances = {};
+            let previous = {};
+            let visited = [];
+
+            for (let node in graph) {
+                distances[node] = Infinity;
+                previous[node] = null;
+            }
+            if(!distances[start]) distances[start] = Infinity;
+            distances[start] = 0;
+
+            while (visited.length < Object.keys(graph).length || Object.keys(graph).length === 0) {
+                let closest = Object.keys(distances)
+                    .filter(n => !visited.includes(n))
+                    .reduce((a, b) => distances[a] < distances[b] ? a : b, null);
+
+                if (closest === null || distances[closest] === Infinity) break;
+                if (closest === end) break; 
+
+                visited.push(closest);
+
+                if(graph[closest]) {
+                    for (let neighbor in graph[closest]) {
+                        // Access weight instead of treating the edge as a direct integer
+                        const edgeData = graph[closest][neighbor];
+                        const edgeWeight = typeof edgeData === 'number' ? edgeData : edgeData.weight; 
+                        
+                        let newDist = distances[closest] + edgeWeight;
+                        if (newDist < distances[neighbor]) {
+                            distances[neighbor] = newDist; 
+                            previous[neighbor] = closest; 
+                        }
+                    }
+                }
+            }
+
+            // Path Reconstruction
+            let pathSequence = [];
+            let currentStr = end;
+            while (currentStr !== null && currentStr !== start) {
+                pathSequence.unshift(currentStr);
+                currentStr = previous[currentStr];
+            }
+            if(pathSequence.length > 0 || start === end) pathSequence.unshift(start);
+
+            if (pathSequence.length < 2) return null; // No route found
+
+            // Build exact geographical polyline coordinates along the path sequence
+            let fullPolylineCoords = [];
+            
+            for (let i = 0; i < pathSequence.length - 1; i++) {
+                const nodeA = pathSequence[i];
+                const nodeB = pathSequence[i+1];
+                const edgeObj = graph[nodeA][nodeB];
+
+                // Start building line
+                if (i === 0) {
+                    fullPolylineCoords.push([nodes[nodeA].lat, nodes[nodeA].lng]);
+                }
+
+                // If user drew a custom road segment, append those coordinates
+                if (edgeObj && edgeObj.path && edgeObj.path.length > 0) {
+                    // Check if path is forward or reverse relative to our jump A->B
+                    // (Assuming path array always goes from A->B logically in map, we append it)
+                    edgeObj.path.forEach(p => fullPolylineCoords.push([parseFloat(p.lat), parseFloat(p.lng)]));
+                }
+
+                // End this segment with Node B's exact point
+                fullPolylineCoords.push([nodes[nodeB].lat, nodes[nodeB].lng]);
+            }
+
+            return fullPolylineCoords; // Returns Array of arrays: [[lat,lng], [lat,lng], ...]
+        }
+
+
+        // --- 3. UI and Maps Integration --- //
+        let map, currentRouteLine, userMarker, watchId;
+        let mapMarkers = {}; 
+        let mapLines = []; 
+
+        // Editor States
+        let isPickMode = false;
+        let tempPickedLat = null;
+        let tempPickedLng = null;
+        let tempMarker = null;
+
+        // Draw Custom Road States
+        let isDrawMode = false;
+        let tempDrawnPath = []; // visual polyline array [ [lat,lng] ]
+        let tempDrawLineLayer = null;
+
+        function initMap() {
+            if(map) map.remove(); 
+            
+            map = L.map('map', {
+                center: [18.56612, 84.19650],
+                zoom: 18,
+                maxZoom: 22, 
+                zoomControl: true 
+            });
+
+            // Increase satellite resolution
+            const satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+                attribution: 'Esri Satellite',
+                maxZoom: 22,
+                maxNativeZoom: 19
+            }).addTo(map);
+
+            const streetLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+                attribution: 'OpenStreetMap',
+                maxZoom: 22
+            });
+
+            L.control.layers({ "Satellite View": satelliteLayer, "Street View": streetLayer }).addTo(map);
+
+            // Universal Map Click Listener
+            map.on('click', function(e) {
+                // 1. Picking a single node location
+                if(isPickMode) {
+                    tempPickedLat = (e.latlng.lat).toFixed(6);
+                    tempPickedLng = (e.latlng.lng).toFixed(6);
+
+                    document.getElementById('picked-coords').classList.remove('hidden');
+                    document.getElementById('picked-coords').innerText = `Locked: ${tempPickedLat}, ${tempPickedLng}`;
+                    document.getElementById('pick-btn').classList.replace('bg-indigo-100', 'bg-green-100');
+                    document.getElementById('pick-btn').innerText = "✅ Location Locked";
+
+                    if(tempMarker) map.removeLayer(tempMarker);
+                    const icon = L.divIcon({ html: `<div style="background-color: #f59e0b; width: 14px; height: 14px; border-radius: 50%; border: 3px solid white; box-shadow: 0 0 5px rgba(0,0,0,0.5);"></div>` });
+                    tempMarker = L.marker([tempPickedLat, tempPickedLng], {icon}).addTo(map);
+                } 
+                
+                // 2. Drawing segmented curved roads
+                else if (isDrawMode) {
+                    tempDrawnPath.push([e.latlng.lat, e.latlng.lng]);
+                    
+                    if(tempDrawLineLayer) map.removeLayer(tempDrawLineLayer);
+                    
+                    if (tempDrawnPath.length > 0) {
+                        tempDrawLineLayer = L.polyline(tempDrawnPath, {
+                            color: '#10b981', weight: 4, dashArray: '4,4'
+                        }).addTo(map);
+                    }
+                }
+            });
+            
+            redrawMapVisuals();
+        }
+
+        // --- 4. EDITOR LOGIC --- //
+        function enableNodePickMode() {
+            isPickMode = true;
+            isDrawMode = false;
+            document.body.classList.add('editor-mode');
+            document.body.classList.remove('draw-mode');
+            document.getElementById('pick-btn').innerText = "Click on the map!";
+            document.getElementById('pick-btn').classList.replace('bg-indigo-100', 'bg-yellow-100');
+        }
+
+        function saveNewNode() {
+            const id = document.getElementById('new-node-id').value.trim();
+            const name = document.getElementById('new-node-name').value.trim();
+            
+            if(!id || !name || !tempPickedLat) return alert("Fill ID, Name, and click map to pick location.");
+
+            nodes[id] = { name, lat: parseFloat(tempPickedLat), lng: parseFloat(tempPickedLng) };
+            if(!graph[id]) graph[id] = {}; 
+            
+            // Cleanup UI
+            document.getElementById('new-node-id').value = "";
+            document.getElementById('new-node-name').value = "";
+            document.getElementById('picked-coords').classList.add('hidden');
+            document.getElementById('pick-btn').innerText = "🎯 Click Map To Place Node";
+            document.getElementById('pick-btn').classList.replace('bg-green-100', 'bg-indigo-100');
+            document.body.classList.remove('editor-mode');
+            isPickMode = false;
+            
+            if(tempMarker) map.removeLayer(tempMarker);
+            tempMarker = null;
+
+            redrawMapVisuals();
+            alert(`Building ${name} added!`);
+        }
+
+        function startDrawingRoad() {
+            const from = document.getElementById('edge-from').value;
+            const to = document.getElementById('edge-to').value;
+            if(!from || !to) return alert("Select FROM and TO Nodes before drawing the path.");
+
+            isDrawMode = true;
+            isPickMode = false;
+            tempDrawnPath = [];
+            if(tempDrawLineLayer) map.removeLayer(tempDrawLineLayer);
+
+            document.body.classList.add('draw-mode');
+            document.body.classList.remove('editor-mode');
+            
+            const btn = document.getElementById('draw-road-btn');
+            btn.innerText = "Click to Draw Points (Finish with 'Create Road')";
+            btn.classList.replace('bg-white', 'bg-green-100');
+            document.getElementById('clear-draw-btn').classList.remove('hidden');
+            
+            alert(`Start clicking the exact path on the map connecting ${nodes[from].name} to ${nodes[to].name}. Every click drops a point.`);
+        }
+
+        function clearRoadDrawing() {
+            isDrawMode = false;
+            tempDrawnPath = [];
+            if(tempDrawLineLayer) { map.removeLayer(tempDrawLineLayer); tempDrawLineLayer = null; }
+            document.body.classList.remove('draw-mode');
+            
+            document.getElementById('draw-road-btn').innerText = "✏️ Click Map along the Road";
+            document.getElementById('draw-road-btn').classList.replace('bg-green-100', 'bg-white');
+            document.getElementById('clear-draw-btn').classList.add('hidden');
+        }
+
+        function saveNewRoad() {
+            const from = document.getElementById('edge-from').value;
+            const to = document.getElementById('edge-to').value;
+            const weight = parseFloat(document.getElementById('edge-weight').value);
+
+            if(!from || !to || isNaN(weight)) return alert("Select FROM, TO, and enter DISTANCE.");
+            if(from === to) return alert("Cannot connect a node to itself.");
+
+            // Construct Path Array format: [{lat,lng}, {lat,lng}]
+            const formattedPath = tempDrawnPath.map(coord => ({ lat: parseFloat(coord[0].toFixed(6)), lng: parseFloat(coord[1].toFixed(6)) }));
+            const reversePath = [...formattedPath].reverse();
+
+            // Structure the Graph Edge
+            if(!graph[from]) graph[from] = {};
+            if(!graph[to]) graph[to] = {};
+            
+            graph[from][to] = { weight: weight, path: formattedPath };
+            graph[to][from] = { weight: weight, path: reversePath };
+
+            document.getElementById('edge-weight').value = "";
+            clearRoadDrawing(); // reset UI
+            redrawMapVisuals();
+            
+            alert(`Road connected between ${nodes[from].name} and ${nodes[to].name}!`);
+        }
+
+        function redrawMapVisuals() {
+            // Clear existing elements
+            Object.values(mapMarkers).forEach(m => map.removeLayer(m));
+            mapLines.forEach(l => map.removeLayer(l));
+            mapMarkers = {};
+            mapLines = [];
+
+            const startSelect = document.getElementById('start-node');
+            const endSelect = document.getElementById('end-node');
+            const edgeFrom = document.getElementById('edge-from');
+            const edgeTo = document.getElementById('edge-to');
+            
+            startSelect.innerHTML = ""; endSelect.innerHTML = "";
+            edgeFrom.innerHTML = "<option value=''>From Node...</option>"; 
+            edgeTo.innerHTML = "<option value=''>To Node...</option>";
+
+            // Draw Nodes & Populate Dropdowns
+            for (let id in nodes) {
+                const n = nodes[id];
+                const marker = L.marker([n.lat, n.lng]).addTo(map).bindPopup(`<b>${n.name}</b><br>ID: ${id}`);
+                mapMarkers[id] = marker;
+
+                const opt = `<option value="${id}">${n.name} (${id})</option>`;
+                startSelect.innerHTML += opt;
+                endSelect.innerHTML += opt;
+                edgeFrom.innerHTML += opt;
+                edgeTo.innerHTML += opt;
+            }
+
+            // Draw Roads (Edges & Segments)
+            let drawnEdges = new Set();
+            for(let from in graph) {
+                for(let to in graph[from]) {
+                    const hash1 = `${from}-${to}`, hash2 = `${to}-${from}`;
+                    if(drawnEdges.has(hash1) || drawnEdges.has(hash2)) continue;
+                    drawnEdges.add(hash1);
+
+                    const fromNode = nodes[from];
+                    const toNode = nodes[to];
+                    const edgeData = graph[from][to];
+
+                    if(fromNode && toNode) {
+                        let polylineData = [];
+                        polylineData.push([fromNode.lat, fromNode.lng]);
+
+                        // Add segmented path points if they exist
+                        if (edgeData && edgeData.path && edgeData.path.length > 0) {
+                            edgeData.path.forEach(p => polylineData.push([p.lat, p.lng]));
+                        }
+
+                        polylineData.push([toNode.lat, toNode.lng]);
+
+                        const line = L.polyline(polylineData, {
+                            color: 'white', weight: 2, dashArray: '5,5', opacity: 0.5
+                        }).addTo(map);
+                        mapLines.push(line);
+                    }
+                }
+            }
+        }
+
+        function exportMapData() {
+            const data = `
+// REPLACEMENT GRAPH DATA - COPY AND PASTE INTO SRC:
+
+// 1. UPDATED CAMPUS NODES
+const nodes = ${JSON.stringify(nodes, null, 4)};
+
+// 2. UPDATED CAMPUS GRAPH WITH EXACT DRAWN ROAD PATHS
+const graph = ${JSON.stringify(graph, null, 4)};
+            `;
+            document.getElementById('export-textarea').value = data;
+            document.getElementById('export-modal').classList.remove('hidden');
+        }
+
+        // --- 5. Navigation Features --- //
+        function calculateRoute() {
+            const start = document.getElementById('start-node').value;
+            const end = document.getElementById('end-node').value;
+
+            if(!start || !end) return alert("Please select destinations.");
+            if (start === end) return alert("You are already there!");
+
+            if (currentRouteLine) map.removeLayer(currentRouteLine);
+
+            const coordinatePath = calculateDijkstraPath(start, end);
+            
+            if(!coordinatePath) {
+                return alert("No road connection found between these points! Connect them in the Admin Editor first.");
+            }
+
+            // Draw the completed Dijkstra Path array
+            currentRouteLine = L.polyline(coordinatePath, {
+                color: '#ef4444', weight: 6, dashArray: '10, 10'
+            }).addTo(map);
+
+            map.fitBounds(currentRouteLine.getBounds(), { padding: [50, 50] });
+            if(currentRouteLine._path) currentRouteLine._path.style.animation = "dash 1s linear infinite";
+        }
+
+
+        const style = document.createElement('style');
+        style.innerHTML = `@keyframes dash { to { stroke-dashoffset: -20; } }`;
+        document.head.appendChild(style);
+
+        // --- 6. Faculty Update Status Logic --- //
+        function updateStatus(state, buttonElement) {
+            if (currentUser && usersDB[currentUser]) {
+                usersDB[currentUser].status = state;
+            }
+            alert(`Your faculty cabin status has been broadcasted as: ${state.toUpperCase()}`);
+            // Remove rings
+            document.querySelectorAll('.status-btn').forEach(b => {
+                b.classList.remove('ring-4', 'bg-green-100', 'bg-yellow-100', 'bg-red-100', 'border-transparent');
+            });
+            // Focus ring
+            buttonElement.classList.add('ring-4');
+            if(state==='Active') buttonElement.classList.add('bg-green-100', 'border-green-500');
+            if(state==='Inactive') buttonElement.classList.add('bg-yellow-100', 'border-yellow-500');
+            if(state==='Not Available') buttonElement.classList.add('bg-red-100', 'border-red-500');
+            renderFacultyStatuses();
+        }
+
+        // --- 6.5. User Auth & Registration Logic (Mock DB) --- //
+        let usersDB = {
+            "admin": { role: "admin", password: "123", name: "System Admin" },
+            "f1": { role: "faculty", password: "123", name: "Dr. Sharma", status: "Active" },
+            "f2": { role: "faculty", password: "123", name: "Prof. Rao", status: "Inactive" },
+            "s1": { role: "student", password: "123", name: "Student Demo" }
+        };
+        let currentUser = null;
+
+        function attemptLogin() {
+            const id = document.getElementById('login-id').value.trim();
+            const pass = document.getElementById('login-pass').value.trim();
+            
+            if (usersDB[id] && usersDB[id].password === pass) {
+                currentUser = id;
+                login(usersDB[id].role);
+            } else {
+                alert("Invalid User ID or Password");
+            }
+        }
+
+        function registerUser() {
+            const role = document.getElementById('new-user-role').value;
+            const id = document.getElementById('new-user-id').value.trim();
+            const name = document.getElementById('new-user-name').value.trim();
+            const pass = document.getElementById('new-user-pass').value.trim();
+
+            if (!id || !name || !pass) return alert("Fill all fields");
+            if (usersDB[id]) return alert("User ID already exists!");
+
+            usersDB[id] = { role, name, password: pass };
+            if (role === 'faculty') usersDB[id].status = "Inactive";
+            
+            alert(`Registered ${role}: ${name}`);
+            document.getElementById('new-user-id').value = "";
+            document.getElementById('new-user-name').value = "";
+            document.getElementById('new-user-pass').value = "";
+            renderFacultyStatuses();
+        }
+
+        function renderFacultyStatuses() {
+            const list = document.getElementById('faculty-status-list');
+            if(!list) return;
+            list.innerHTML = "";
+            let hasFaculty = false;
+            for (let id in usersDB) {
+                if (usersDB[id].role === 'faculty') {
+                    hasFaculty = true;
+                    const status = usersDB[id].status || "Inactive";
+                    let color = "text-yellow-600";
+                    if(status === 'Active') color = "text-green-600";
+                    if(status === 'Not Available') color = "text-red-600";
+                    
+                    list.innerHTML += `<div class="p-2.5 bg-gray-50 border border-gray-100 rounded-lg flex justify-between items-center">
+                        <span class="font-medium text-gray-700">${usersDB[id].name}</span>
+                        <span class="font-bold text-xs px-2 py-1 rounded bg-white border border-gray-200 shadow-sm ${color}">${status}</span>
+                    </div>`;
+                }
+            }
+            if(!hasFaculty) list.innerHTML = '<p class="text-xs text-gray-400">No faculty registered yet.</p>';
+        }
+
+        // --- 7. Tracking Logic --- //
+        function toggleTracking() {
+            const trackBtn = document.getElementById('track-btn');
+            if (watchId) {
+                navigator.geolocation.clearWatch(watchId);
+                watchId = null;
+                trackBtn.innerHTML = '<span>🧭</span> Find & Track My Location';
+                trackBtn.classList.replace('bg-red-600', 'bg-green-600');
+                if (userMarker) { map.removeLayer(userMarker); userMarker = null; }
+            } else {
+                if (!navigator.geolocation) return alert("Geolocation not supported");
+                trackBtn.innerHTML = '<span>🛑</span> Stop Tracking';
+                trackBtn.classList.replace('bg-green-600', 'bg-red-600');
+                watchId = navigator.geolocation.watchPosition(
+                    (pos) => {
+                        const lat = pos.coords.latitude, lng = pos.coords.longitude;
+                        if (!userMarker) {
+                            const icon = L.divIcon({ className: 'user-dot', iconSize: [16, 16], iconAnchor: [8, 8] });
+                            userMarker = L.marker([lat, lng], {icon}).addTo(map).bindPopup("You are here").openPopup();
+                            map.setView([lat, lng], 20); 
+                        } else {
+                            userMarker.setLatLng([lat, lng]); map.panTo([lat, lng]);
+                        }
+                    }, 
+                    (err) => { alert("Error: " + err.message); toggleTracking(); }, 
+                    { enableHighAccuracy: true, timeout: 5000 }
+                );
+            }
+        }
+
+        function login(role) {
+            document.getElementById('landing-page').classList.add('hidden');
+            document.getElementById('dashboard').classList.remove('hidden');
+            
+            const displayLabel = usersDB[currentUser] ? usersDB[currentUser].name + " (" + role + ")" : role;
+            document.getElementById('user-role-label').innerText = displayLabel;
+
+            document.getElementById('admin-mode-panel').classList.add('hidden');
+            document.getElementById('nav-mode-panel').classList.add('hidden');
+            document.getElementById('faculty-tools-panel').classList.add('hidden');
+            document.getElementById('student-faculty-panel').classList.add('hidden');
+
+            if (role === 'admin') {
+                document.getElementById('admin-mode-panel').classList.remove('hidden');
+                document.getElementById('map-container').classList.remove('hidden');
+                document.getElementById('main-layout').className = "max-w-[1600px] mx-auto p-4 md:p-6 grid grid-cols-1 lg:grid-cols-4 gap-6";
+                document.getElementById('side-panel').className = "lg:col-span-1 space-y-4 max-h-[calc(100vh-100px)] overflow-y-auto pr-2 pb-10";
+                document.getElementById('user-role-label').classList.replace('text-blue-600', 'text-indigo-600');
+                if (document.getElementById('user-role-label').classList.contains('text-gray-600')) document.getElementById('user-role-label').classList.replace('text-gray-600', 'text-indigo-600');
+            } else if (role === 'faculty') {
+                document.getElementById('faculty-tools-panel').classList.remove('hidden');
+                document.getElementById('student-faculty-panel').classList.remove('hidden'); 
+                document.getElementById('map-container').classList.add('hidden'); // Hide Map for Faculty Dashboard
+                document.getElementById('main-layout').className = "max-w-4xl mx-auto p-4 md:p-6"; 
+                document.getElementById('side-panel').className = "space-y-6";
+                document.getElementById('user-role-label').classList.replace('text-indigo-600', 'text-green-600');
+                if (document.getElementById('user-role-label').classList.contains('text-blue-600')) document.getElementById('user-role-label').classList.replace('text-blue-600', 'text-green-600');
+                if (document.getElementById('user-role-label').classList.contains('text-gray-600')) document.getElementById('user-role-label').classList.replace('text-gray-600', 'text-green-600');
+            } else if (role === 'student') { 
+                document.getElementById('student-faculty-panel').classList.remove('hidden');
+                document.getElementById('map-container').classList.add('hidden'); // Hide Map for Student Dashboard
+                document.getElementById('main-layout').className = "max-w-3xl mx-auto p-4 md:p-6"; 
+                document.getElementById('side-panel').className = "space-y-6";
+                document.getElementById('user-role-label').classList.replace('text-indigo-600', 'text-blue-600');
+                if (document.getElementById('user-role-label').classList.contains('text-green-600')) document.getElementById('user-role-label').classList.replace('text-green-600', 'text-blue-600');
+                if (document.getElementById('user-role-label').classList.contains('text-gray-600')) document.getElementById('user-role-label').classList.replace('text-gray-600', 'text-blue-600');
+            } else { // guest (Navigation Only)
+                document.getElementById('nav-mode-panel').classList.remove('hidden');
+                document.getElementById('map-container').classList.remove('hidden');
+                document.getElementById('main-layout').className = "max-w-[1600px] mx-auto p-4 md:p-6 grid grid-cols-1 lg:grid-cols-4 gap-6";
+                document.getElementById('side-panel').className = "lg:col-span-1 space-y-4 max-h-[calc(100vh-100px)] overflow-y-auto pr-2 pb-10";
+                document.getElementById('user-role-label').classList.remove('text-indigo-600', 'text-blue-600', 'text-green-600');
+                document.getElementById('user-role-label').classList.add('text-gray-600');
+            }
+
+            renderFacultyStatuses();
+            if (!map && !document.getElementById('map-container').classList.contains('hidden')) setTimeout(initMap, 100); 
+        }
+
+        function logout() {
+            currentUser = null;
+            document.getElementById('login-id').value = "";
+            document.getElementById('login-pass').value = "";
+            document.getElementById('dashboard').classList.add('hidden');
+            document.getElementById('landing-page').classList.remove('hidden');
+        }
+
+    </script>
+</body>
+</html>
